@@ -1,0 +1,161 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// - Collection members/{email}: email (string <= 254, matches doc ID), displayName (string <= 80, required), role (string in ['admin', 'member'], required), instrument (string <= 40, optional), createdAt (string <= 40, required, immutable)
+// - Collection settings/{settingId}: bandName (string <= 100, required), bandHandle (string <= 50, required), requiredApprovals (int 1..20, required), lineGroupEnabled (bool, required), updatedAt (string <= 40, required)
+// - Collection posts/{postId}: ownerId (string, required, immutable), ownerEmail (string <= 254, required, immutable), ownerName (string <= 80, required), memo (string <= 4000), status (string in ['draft', 'pending_approval', 'rejected', 'approved', 'held', 'publishing', 'published', 'partial_failure']), scheduleMode (string in ['immediate', 'scheduled']), scheduledAt (string <= 50, optional), requiredApprovals (int 1..20, immutable on update), approvals (list <= 20, server-managed), rejections (list <= 50, server-managed), platforms (map with validated instagram/x/youtube sub-objects), media (list <= 10), createdAt (string <= 40, immutable), updatedAt (string <= 40)
+//
+// Access Matrix:
+// - members/{email} -> get/list/create/update/delete: admin only
+// - settings/{settingId} -> get/list: verified band members only; create/update: admin only; delete: denied
+// - posts/{postId} -> get/list: verified band members only; create: verified band member (ownerId == request.auth.uid, ownerEmail == token.email, empty approvals/rejections, status in ['draft', 'pending_approval']); update: owner or admin only while status in ['draft', 'rejected', 'held'] and next status in ['draft', 'pending_approval']; delete: owner or admin
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isAuthenticated()
+        && request.auth.token.email == 'rkgo5522@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function isVerifiedMember() {
+      return isAdmin() || (
+        isAuthenticated()
+        && request.auth.token.email_verified == true
+        && exists(/databases/$(database)/documents/members/$(request.auth.token.email.lower()))
+      );
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidEmail(email) {
+      return email is string
+        && email.size() <= 254
+        && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+[.][a-zA-Z]{2,}$");
+    }
+
+    function isValidMember(data, memberId) {
+      return data.keys().hasAll(['email', 'displayName', 'role', 'createdAt'])
+        && data.keys().hasOnly(['email', 'displayName', 'role', 'instrument', 'createdAt'])
+        && isValidEmail(data.email)
+        && data.email == memberId
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.role in ['admin', 'member']
+        && (!('instrument' in data) || (data.instrument is string && data.instrument.size() <= 40))
+        && data.createdAt is string && data.createdAt.size() <= 40;
+    }
+
+    function isValidSettings(data) {
+      return data.keys().hasAll(['bandName', 'bandHandle', 'requiredApprovals', 'lineGroupEnabled', 'updatedAt'])
+        && data.keys().hasOnly(['bandName', 'bandHandle', 'requiredApprovals', 'lineGroupEnabled', 'updatedAt'])
+        && data.bandName is string && data.bandName.size() >= 1 && data.bandName.size() <= 100
+        && data.bandHandle is string && data.bandHandle.size() >= 1 && data.bandHandle.size() <= 50
+        && data.requiredApprovals is int && data.requiredApprovals >= 1 && data.requiredApprovals <= 20
+        && data.lineGroupEnabled is bool
+        && data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    function isValidInstagram(ig) {
+      return ig is map
+        && ig.keys().hasAll(['enabled', 'format', 'caption', 'hashtags'])
+        && ig.keys().hasOnly(['enabled', 'format', 'caption', 'hashtags', 'publishStatus', 'publishError', 'externalId'])
+        && ig.enabled is bool
+        && ig.format in ['feed', 'reel']
+        && ig.caption is string && ig.caption.size() <= 2500
+        && ig.hashtags is list && ig.hashtags.size() <= 30;
+    }
+
+    function isValidX(x) {
+      return x is map
+        && x.keys().hasAll(['enabled', 'text'])
+        && x.keys().hasOnly(['enabled', 'text', 'publishStatus', 'publishError', 'externalId'])
+        && x.enabled is bool
+        && x.text is string && x.text.size() <= 500;
+    }
+
+    function isValidYouTube(yt) {
+      return yt is map
+        && yt.keys().hasAll(['enabled', 'format', 'title', 'description', 'tags'])
+        && yt.keys().hasOnly(['enabled', 'format', 'title', 'description', 'tags', 'thumbnailUrl', 'publishStatus', 'publishError', 'externalId'])
+        && yt.enabled is bool
+        && yt.format in ['video', 'shorts']
+        && yt.title is string && yt.title.size() <= 150
+        && yt.description is string && yt.description.size() <= 5000
+        && yt.tags is list && yt.tags.size() <= 30;
+    }
+
+    function isValidPlatforms(p) {
+      return p is map
+        && p.keys().hasAll(['instagram', 'x', 'youtube'])
+        && p.keys().hasOnly(['instagram', 'x', 'youtube'])
+        && isValidInstagram(p.instagram)
+        && isValidX(p.x)
+        && isValidYouTube(p.youtube);
+    }
+
+    function isValidPost(data) {
+      return data.keys().hasAll([
+          'ownerId', 'ownerEmail', 'ownerName', 'memo', 'status',
+          'scheduleMode', 'requiredApprovals', 'approvals', 'rejections',
+          'platforms', 'media', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'ownerEmail', 'ownerName', 'memo', 'status',
+          'scheduleMode', 'scheduledAt', 'requiredApprovals', 'approvals',
+          'rejections', 'platforms', 'media', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && isValidEmail(data.ownerEmail)
+        && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 80
+        && data.memo is string && data.memo.size() <= 4000
+        && data.status in ['draft', 'pending_approval', 'rejected', 'approved', 'held', 'publishing', 'published', 'partial_failure']
+        && data.scheduleMode in ['immediate', 'scheduled']
+        && (!('scheduledAt' in data) || data.scheduledAt == null || (data.scheduledAt is string && data.scheduledAt.size() <= 50))
+        && data.requiredApprovals is int && data.requiredApprovals >= 1 && data.requiredApprovals <= 20
+        && data.approvals is list && data.approvals.size() <= 20
+        && data.rejections is list && data.rejections.size() <= 50
+        && isValidPlatforms(data.platforms)
+        && data.media is list && data.media.size() <= 10
+        && data.createdAt is string && data.createdAt.size() <= 40
+        && data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    match /members/{memberId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin() && isValidMember(request.resource.data, memberId);
+      allow update: if isAdmin() && isValidMember(request.resource.data, memberId) && areImmutableFieldsUnchanged(['createdAt']);
+      allow delete: if isAdmin();
+    }
+
+    match /settings/{settingId} {
+      allow get, list: if isVerifiedMember();
+      allow create, update: if isAdmin() && isValidSettings(request.resource.data);
+      allow delete: if false;
+    }
+
+    match /posts/{postId} {
+      allow get, list: if isVerifiedMember();
+      allow create: if isVerifiedMember()
+        && request.auth.token.email_verified == true
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.ownerEmail == request.auth.token.email
+        && request.resource.data.status in ['draft', 'pending_approval']
+        && request.resource.data.approvals.size() == 0
+        && request.resource.data.rejections.size() == 0
+        && isValidPost(request.resource.data);
+      allow update: if isVerifiedMember()
+        && (isAdmin() || resource.data.ownerId == request.auth.uid)
+        && resource.data.status in ['draft', 'rejected', 'held']
+        && request.resource.data.status in ['draft', 'pending_approval']
+        && areImmutableFieldsUnchanged(['ownerId', 'ownerEmail', 'createdAt', 'approvals', 'rejections', 'requiredApprovals'])
+        && isValidPost(request.resource.data);
+      allow delete: if isVerifiedMember() && (isAdmin() || resource.data.ownerId == request.auth.uid);
+    }
+  }
+}

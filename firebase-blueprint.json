@@ -1,0 +1,149 @@
+{
+  "entities": {
+    "BandMember": {
+      "title": "BandMember",
+      "description": "Pre-registered band member allowed to access the app and approve posts.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "description": "Google account email address of the band member.",
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name shown in approvals and previews.",
+          "maxLength": 80
+        },
+        "role": {
+          "type": "string",
+          "description": "Member role: admin or member.",
+          "maxLength": 20
+        },
+        "instrument": {
+          "type": "string",
+          "description": "Band part (e.g., Vo, Gt, Ba, Dr).",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO 8601 creation timestamp."
+        }
+      },
+      "required": ["email", "displayName", "role", "createdAt"]
+    },
+    "BandSettings": {
+      "title": "BandSettings",
+      "description": "Band-wide configuration including approval threshold, band name, and SNS connection status.",
+      "type": "object",
+      "properties": {
+        "bandName": {
+          "type": "string",
+          "description": "Name of the band shown in SNS mockups.",
+          "maxLength": 100
+        },
+        "bandHandle": {
+          "type": "string",
+          "description": "Handle/username shown in SNS mockups.",
+          "maxLength": 50
+        },
+        "requiredApprovals": {
+          "type": "integer",
+          "description": "Number of member approvals required before publishing."
+        },
+        "lineGroupEnabled": {
+          "type": "boolean",
+          "description": "Whether LINE Messaging API group notifications are enabled."
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO 8601 update timestamp."
+        }
+      },
+      "required": ["bandName", "requiredApprovals", "updatedAt"]
+    },
+    "Post": {
+      "title": "Post",
+      "description": "Multi-SNS post with AI-generated platform drafts, media references, approvals, and publish state.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the post creator."
+        },
+        "ownerEmail": {
+          "type": "string",
+          "description": "Email of the post creator.",
+          "maxLength": 254
+        },
+        "ownerName": {
+          "type": "string",
+          "description": "Display name of the post creator.",
+          "maxLength": 80
+        },
+        "memo": {
+          "type": "string",
+          "description": "Rough memo input used by ADK to generate SNS drafts.",
+          "maxLength": 4000
+        },
+        "status": {
+          "type": "string",
+          "description": "Workflow status: draft, pending_approval, rejected, approved, held, publishing, published, partial_failure.",
+          "maxLength": 30
+        },
+        "scheduleMode": {
+          "type": "string",
+          "description": "immediate or scheduled.",
+          "maxLength": 20
+        },
+        "scheduledAt": {
+          "type": "string",
+          "description": "Optional ISO 8601 scheduled publish time."
+        },
+        "requiredApprovals": {
+          "type": "integer",
+          "description": "Approval count required for this post."
+        },
+        "approvals": {
+          "type": "array",
+          "description": "List of member approvals."
+        },
+        "rejections": {
+          "type": "array",
+          "description": "List of member rejections with modification recommendations."
+        },
+        "platforms": {
+          "type": "object",
+          "description": "Per-SNS draft content, format, publish status, and errors for instagram, x, and youtube."
+        },
+        "media": {
+          "type": "array",
+          "description": "Attached image/video/thumbnail metadata stored in Cloud Storage."
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO 8601 creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO 8601 update timestamp."
+        }
+      },
+      "required": ["ownerId", "ownerEmail", "status", "scheduleMode", "requiredApprovals", "platforms", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/members/{memberId}": {
+      "schema": "BandMember",
+      "description": "Pre-registered band members allowlist."
+    },
+    "/settings/{settingId}": {
+      "schema": "BandSettings",
+      "description": "Band configuration (e.g., settings/default)."
+    },
+    "/posts/{postId}": {
+      "schema": "Post",
+      "description": "Band SNS posts, drafts, approvals, and publish statuses."
+    }
+  }
+}
